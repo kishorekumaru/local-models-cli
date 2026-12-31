@@ -1,6 +1,10 @@
 # local-models-cli
 
-List downloaded models on macOS and start a terminal or browser chat, or use a GGUF model with Claude Code.
+**local-models-cli is a model organiser and launcher for macOS.** It brings compatible models you’ve already downloaded through Ollama and GGUF models you use with llama.cpp into one list. It also recognises MLX models in your Hugging Face cache.
+
+Run `local-models ls` to see your models and their available modes. Then use a name or ID to start a terminal chat, open a browser chat or launch Claude Code from the same CLI.
+
+**You handle installation and configuration separately.** The CLI doesn’t download models, install inference engines or change your Ollama or llama.cpp settings. It reads your existing files in place and uses llama.cpp to run compatible GGUF models, including those stored by Ollama.
 
 ## Dependencies
 
@@ -18,14 +22,14 @@ The CLI supports **macOS** and has no npm package dependencies. Install only the
 
 You need a compatible model downloaded locally to chat. The CLI reads existing files directly, so you can leave the Ollama server stopped. The Hugging Face CLI is optional.
 
-## Install
+## Install the organiser
 
 ```sh
 npm install -g local-models-cli
 local-models ls
 ```
 
-### GGUF setup
+### llama.cpp for GGUF models
 
 If you use Homebrew, install llama.cpp with this command.
 
@@ -33,7 +37,7 @@ If you use Homebrew, install llama.cpp with this command.
 brew install llama.cpp
 ```
 
-### MLX setup
+### MLX for Apple Silicon
 
 Create a virtual environment using a Python version supported by `mlx-lm`.
 
