@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse, json, os, shutil, subprocess, socket, sys, time, zlib
 from pathlib import Path
+import re
 
 home = Path.home()
 hub = Path(os.getenv("HF_HUB_CACHE", Path(os.getenv("HF_HOME", home / ".cache/huggingface")) / "hub"))
@@ -12,8 +13,17 @@ venv = Path(os.environ["LOCAL_MODELS_VENV"]) / "bin" if "LOCAL_MODELS_VENV" in o
 models = {}
 for path in sorted(hub.glob("models--*/snapshots/*/*.gguf")):
     if not path.name.startswith("mmproj-") and path.is_file():
-        name = "inkling" if path.name.startswith("Inkling-2-Mini-IQ4_NL.") else path.stem.lower()
-        models[name] = (path, path.stem)
+        label = path.stem
+        split = re.fullmatch(r"(.+)-(\d{5})-of-(\d{5})", label)
+        if split:
+            label, part, total = split.groups()
+            if part != "00001" or not all(
+                path.with_name(f"{label}-{i:05d}-of-{total}.gguf").is_file()
+                for i in range(1, int(total) + 1)
+            ):
+                continue
+        aliases = {"Inkling-2-Mini-IQ4_NL": "inkling", "Qwen4-35B-A3B-Q4_K_M": "qwen4"}
+        models[aliases.get(label, label.lower())] = (path, label)
 for config in hub.glob("models--mlx-community--*/snapshots/*/config.json"):
     label = config.parents[2].name.split("--")[-1]
     models["qwen" if label.startswith("Qwen3-Coder-30B-") else label.lower()] = (config.parent, label)
@@ -32,7 +42,7 @@ for manifest in sorted((ollama/"manifests").glob("*/*/*/*")):
         models[label] = (None, label)
 
 parser = argparse.ArgumentParser(prog="local-models")
-ids = {"inkling": 1, "qwen": 2, "gemma2:2b": 3, "flux2-klein:4b": 4}
+ids = {"inkling": 1, "qwen": 2, "gemma2:2b": 3, "flux2-klein:4b": 4, "qwen4": 5}
 config_file = home / ".config/local-models/ids.json"
 if config_file.exists():
     try:
@@ -59,12 +69,21 @@ run.add_argument("name", metavar="ID_OR_NAME", help="Model ID or name from local
 mode = run.add_mutually_exclusive_group(required=True)
 mode.add_argument("--chat", action="store_true")
 mode.add_argument("--browser", action="store_true")
-args = parser.parse_args()
+mode.add_argument("--claude", action="store_true", help="Run Claude Code with a local GGUF. Pass Claude options after --")
+argv = sys.argv[1:]
+separator = argv.index("--") if "--" in argv else len(argv)
+args = parser.parse_args(argv[:separator])
+extra = argv[separator+1:]
+if extra and not getattr(args, "claude", False):
+    parser.error("Only --claude accepts additional arguments after --")
 if args.cmd == "ls":
     print(f"{'ID':5} {'NAME':20} {'MODEL':42} MODES")
     for name in sorted(models, key=ids.get):
         path,label = models[name]
-        print(f"{ids[name]:<5} {name:20} {label:42} {'chat, browser' if path else 'no chat'}")
+        modes = "chat, browser" if path else "no chat"
+        if path and path.is_file():
+            modes += ", claude"
+        print(f"{ids[name]:<5} {name:20} {label:42} {modes}")
     raise SystemExit
 name = by_id.get(args.name, args.name)
 if name not in models:
@@ -72,6 +91,10 @@ if name not in models:
 path,label = models[name]
 if not path: parser.error("This model does not support chat")
 mlx = path.is_dir()
+if args.claude and mlx:
+    parser.error("--claude requires a GGUF model with tool support. MLX is unsupported.")
+if args.claude and not shutil.which("claude"):
+    parser.error("Install the Claude Code CLI and ensure claude is on PATH")
 required = str(venv / ("mlx_lm.chat" if args.chat else "python")) if mlx else (
     "llama-cli" if args.chat else "llama-server"
 )
@@ -86,6 +109,68 @@ with socket.socket() as s:
     s.bind((host,0))
     port = s.getsockname()[1]
 url = f"http://{host}:{port}"
+
+if args.claude:
+    import secrets
+    import tempfile
+    import urllib.request
+
+    key = secrets.token_hex(24)
+    # Only the child CLI gets a local endpoint and short-lived credentials.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_OAUTH"))}
+    env.update(
+        ANTHROPIC_BASE_URL=url, ANTHROPIC_API_KEY=key, ANTHROPIC_MODEL=name,
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS="32768", CLAUDE_CODE_MAX_OUTPUT_TOKENS="4096",
+        NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
+    )
+    for tier in ("HAIKU", "SONNET", "OPUS"):
+        env[f"ANTHROPIC_DEFAULT_{tier}_MODEL"] = name
+
+    server_cmd = [
+        "llama-server", "-m", str(path), "--alias", name, "--host", host,
+        "--port", str(port), "--jinja", "-c", "32768", "-np", "1",
+        "--api-key", key, "--reasoning-budget", "0",
+    ]
+    claude_cmd = [
+        "claude", "--bare", "--model", name, "--permission-mode", "manual",
+        "--tools", "Read", "Write", "Edit", "Glob", "Grep",
+        "--append-system-prompt", f"Working directory: {Path.cwd()}. "
+        "Use Edit with an empty old_string to create new files. Use absolute paths.",
+        *extra,
+    ]
+    print(f"Loading {name} at {url} for {Path.cwd()}", file=sys.stderr)
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with tempfile.TemporaryFile() as log:
+        server = subprocess.Popen(server_cmd, stdout=log, stderr=log, start_new_session=True)
+        try:
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                if server.poll() is not None:
+                    log.seek(0)
+                    detail = log.read().decode(errors="replace").replace(key, "***")
+                    sys.exit("llama-server failed to start. " + detail[-1200:])
+                try:
+                    with client.open(url + "/health", timeout=1) as response:
+                        if response.status == 200:
+                            break
+                except OSError:
+                    pass
+                time.sleep(.5)
+            else:
+                sys.exit("Local server startup timed out")
+            sys.exit(subprocess.run(claude_cmd, env=env).returncode)
+        except KeyboardInterrupt:
+            sys.exit(130)
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+
 def launch():
     print(url, "  Ctrl+C to stop", flush=True)
     subprocess.run(["open",url])
