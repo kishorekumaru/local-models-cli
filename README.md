@@ -71,11 +71,13 @@ local-models run 4 --image
 local-models run flux2-klein:4b --image
 ```
 
+Each run suggests a random description locally. Press **Enter** to use it or type your own. To repeat an image, reuse the description as well as the seed, model, size and steps.
+
 Press **Enter** at any prompt to use its default. Press **Ctrl+C** to cancel. Generation starts after the last prompt.
 
 | Prompt | Default | Example |
 | --- | --- | --- |
-| Description | A mountain lake at sunrise, soft golden light | Watercolour of a blue teapot |
+| Description | Random scene, style and colour palette | Watercolour of a blue teapot |
 | Size | 1 (512×512 square) | 4 (768×512 landscape) |
 | Steps | 4 for FLUX.2 Klein, 9 otherwise | 6 |
 | Seed | Random, printed for reuse | 42 |

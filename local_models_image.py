@@ -54,8 +54,26 @@ def choose_size():
         print(f"Choose 1–{custom} or enter dimensions from 256 to 2048 in multiples of 16.")
 
 
+def random_description():
+    scenes = (
+        "A red fox crossing a snowy meadow", "A bookshop inside a giant tree",
+        "A sailboat passing a coastal lighthouse", "A night market in a floating city",
+        "A vintage scooter outside a flower shop", "A glass greenhouse filled with orchids",
+        "A miniature railway winding through a canyon", "A kingfisher diving into a stream",
+        "A robot tending a rooftop garden", "A mountain lake surrounded by pine trees",
+        "A ceramic teapot beside a rainy window", "A hot air balloon over terraced hills",
+        "A stone bridge covered in wisteria", "A red panda resting on a branch",
+        "A tiny village built on the back of a turtle", "A violin in an empty concert hall",
+    )
+    styles = ("watercolour painting", "cinematic photograph", "paper-cut illustration",
+              "detailed ink drawing", "oil painting", "clay diorama", "retro travel poster")
+    moods = ("warm amber highlights", "soft pastel colours", "deep blue shadows",
+             "a bold emerald and gold palette", "muted earth tones", "dramatic contrast")
+    return ", ".join(secrets.choice(group) for group in (scenes, styles, moods))
+
+
 def settings(model):
-    default = "A mountain lake at sunrise, soft golden light"
+    default = random_description()
     prompt = input(f"Description [{default}]: ").strip() or default
     width, height = choose_size()
     steps = number("Steps", 4 if "flux2-klein" in model else 9, 1, 100)
