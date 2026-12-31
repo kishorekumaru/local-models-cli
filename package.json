@@ -1,6 +1,6 @@
 {
   "name": "local-models-cli",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "List local GGUF, MLX and Ollama models and run chat, image generation or Claude Code by name or ID on macOS.",
   "bin": {"local-models": "./local-models"},
   "files": ["local-models", "local_models_image.py"],

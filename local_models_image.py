@@ -24,23 +24,45 @@ def number(label, default, low, high):
         print(f"Enter a whole number from {low} to {high}.")
 
 
-def settings(model):
-    default = "A mountain lake at sunrise, soft golden light"
-    prompt = input(f"Description [{default}]: ").strip() or default
+SIZES = (
+    ("Square", 512, 512),
+    ("Square", 1024, 1024),
+    ("Portrait", 512, 768),
+    ("Landscape", 768, 512),
+    ("Portrait", 576, 1024),
+    ("Landscape", 1024, 576),
+)
+
+
+def choose_size():
+    print("Image size (width × height)")
+    for i, (label, width, height) in enumerate(SIZES, 1):
+        print(f"  {i}. {label:<10} {width}×{height}")
+    custom = str(len(SIZES) + 1)
+    print(f"  {custom}. Custom")
     while True:
-        size = input("Size, width x height [512x512]: ").strip() or "512x512"
+        size = input("Choose a number or enter dimensions [1]: ").strip() or "1"
+        if size in {str(i) for i in range(1, len(SIZES) + 1)}:
+            return SIZES[int(size) - 1][1:]
+        if size == custom:
+            size = input("Custom width x height [512x512]: ").strip() or "512x512"
         match = re.fullmatch(r"([0-9]{3,4})\s*[xX×]\s*([0-9]{3,4})", size)
         if match:
             width, height = map(int, match.groups())
             if all(256 <= n <= 2048 and n % 16 == 0 for n in (width, height)):
-                break
-        print("Use multiples of 16 from 256 to 2048, e.g. 768x512.")
+                return width, height
+        print(f"Choose 1–{custom} or enter dimensions from 256 to 2048 in multiples of 16.")
+
+
+def settings(model):
+    default = "A mountain lake at sunrise, soft golden light"
+    prompt = input(f"Description [{default}]: ").strip() or default
+    width, height = choose_size()
     steps = number("Steps", 4 if "flux2-klein" in model else 9, 1, 100)
     seed = number("Seed", "random", 0, 2147483647)
     if seed == "random":
         seed = secrets.randbelow(2147483648)
-    folder = Path(input("Output folder [~/Pictures/AI-Generated]: ").strip()
-                  or "~/Pictures/AI-Generated").expanduser()
+    folder = Path(input(f"Output folder [{Path.cwd()}]: ").strip() or ".").expanduser().absolute()
     return dict(model=model, prompt=prompt, width=width, height=height,
                 steps=steps, options={"seed": seed}, stream=False), folder
 

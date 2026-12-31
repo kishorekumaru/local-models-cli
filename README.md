@@ -76,10 +76,24 @@ Press **Enter** at any prompt to use its default. Press **Ctrl+C** to cancel. Ge
 | Prompt | Default | Example |
 | --- | --- | --- |
 | Description | A mountain lake at sunrise, soft golden light | Watercolour of a blue teapot |
-| Size | 512x512 | 768x512 |
+| Size | 1 (512×512 square) | 4 (768×512 landscape) |
 | Steps | 4 for FLUX.2 Klein, 9 otherwise | 6 |
 | Seed | Random, printed for reuse | 42 |
-| Output folder | `~/Pictures/AI-Generated` | `~/Pictures/Drafts` |
+| Output folder | Current working directory (`pwd`) | `~/Pictures/Drafts` |
+
+Enter a number from the size menu, or type dimensions directly (for example, `800x608`). Width comes first.
+
+| Choice | Orientation | Pixels |
+| --- | --- | --- |
+| 1 | Square | 512×512 |
+| 2 | Square | 1024×1024 |
+| 3 | Portrait | 512×768 |
+| 4 | Landscape | 768×512 |
+| 5 | Portrait (9:16) | 576×1024 |
+| 6 | Landscape (16:9) | 1024×576 |
+| 7 | Custom | Enter width × height |
+
+Press **Enter** at the output prompt to save in the directory where you ran the command. Enter a relative path such as `./images` to save in a subfolder.
 
 Use dimensions divisible by 16 from 256 to 2048, 1–100 steps and a seed between 0 and 2147483647. The CLI creates the folder if needed, saves a uniquely named PNG and prints its path.
 
