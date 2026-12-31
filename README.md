@@ -2,16 +2,47 @@
 
 List downloaded models on macOS and start a terminal or browser chat using a short ID or name.
 
+## Dependencies
+
+The CLI supports **macOS** and has no npm package dependencies. Install only the tools needed for your models.
+
+| Task | Requirements |
+| --- | --- |
+| Install the CLI | Node.js and npm |
+| List models with `local-models ls` | Python 3.9+ available as `python3` on your PATH. Listing uses only the Python standard library. |
+| Chat with GGUF models, including compatible Ollama blobs | llama.cpp with `llama-cli` for terminal chat or `llama-server` for browser chat |
+| Chat with MLX models | Apple Silicon and a Python environment with `mlx-lm`. Terminal chat uses `mlx_lm.chat` and browser chat imports `mlx_lm`. |
+| Open browser chat | A default web browser and the built-in macOS `open` command |
+| Run tests from the repository | Node.js 20+ and Python 3.9+. Tests use simulated models. |
+
+You need a compatible model downloaded locally to chat. The CLI reads existing files directly, so you can leave the Ollama server stopped. The Hugging Face CLI is optional.
+
 ## Install
 
-Requires npm and Python 3.9+ on PATH. npm installs the Python command directly. Install the inference tools separately.
-
 ```sh
-npm install -g github:kishorekumaru/local-models-cli
+npm install -g local-models-cli
 local-models ls
 ```
 
-For GGUF models, install llama.cpp with `brew install llama.cpp`. For MLX on Apple Silicon, install `mlx-lm` in a Python environment and activate it or point `LOCAL_MODELS_VENV` at the environment directory. The CLI also checks `~/works/.venv` when mlx_lm.chat is absent from PATH.
+### GGUF setup
+
+If you use Homebrew, install llama.cpp with this command.
+
+```sh
+brew install llama.cpp
+```
+
+### MLX setup
+
+Create a virtual environment using a Python version supported by `mlx-lm`.
+
+```sh
+python3 -m venv "$HOME/.venvs/local-models"
+export LOCAL_MODELS_VENV="$HOME/.venvs/local-models"
+"$LOCAL_MODELS_VENV/bin/python" -m pip install mlx-lm
+```
+
+To reuse this environment in new terminals, add the `export` line to your shell profile (for example, `~/.zshrc`). If you already have an MLX environment, set `LOCAL_MODELS_VENV` to its directory or activate it. When the variable is unset, the CLI looks for `mlx_lm.chat` on PATH and falls back to `~/works/.venv`.
 
 ## Use
 
