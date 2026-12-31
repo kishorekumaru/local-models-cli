@@ -70,3 +70,45 @@ sys.exit(7)
   assert.ok(args.includes('Edit') && !args.includes('Bash'))
   assert.deepEqual(args.slice(-2),['-p','hello'])
 })
+
+test('image discovery, prompts, validation and saved output', t => {
+  const home = fs.mkdtempSync(join(require('node:os').tmpdir(), 'image-'))
+  t.after(() => fs.rmSync(home, {recursive:true, force:true}))
+  const models = join(home,'.ollama/models')
+  const folder = join(models,'manifests/registry.ollama.ai/x/flux2-klein')
+  fs.mkdirSync(folder,{recursive:true})
+  fs.mkdirSync(join(models,'blobs'))
+  const hash = 'a'.repeat(64)
+  fs.writeFileSync(join(folder,'4b'), JSON.stringify({config:{digest:'sha256:'+hash},layers:[]}))
+  fs.writeFileSync(join(models,'blobs','sha256-'+hash),'{"capabilities":["image"]}')
+  const fake = join(home,'ollama')
+  fs.writeFileSync(fake,`#!/usr/bin/env python3
+import os,json,http.server
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+    def do_POST(self):
+        with open(os.environ['HOME']+'/request','wb') as f:
+            f.write(self.rfile.read(int(self.headers['Content-Length'])))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"image":"iVBORw0KGgo="}')
+http.server.HTTPServer(('127.0.0.1',int(os.environ['OLLAMA_HOST'].split(':')[1])),Handler).serve_forever()
+`,{mode:0o755})
+  const run = (args,input='') => spawnSync(process.env.TEST_BIN || join(__dirname,'local-models'),args,
+    {input,encoding:'utf8',timeout:10000,env:{HOME:home,PATH:process.env.PATH,LOCAL_MODELS_IMAGE_OLLAMA:fake}})
+  assert.match(run(['ls']).stdout,/^4 +flux2-klein:4b .*image/m)
+  assert.equal(run(['run','4','--chat']).status,2)
+  const result = run(['run','4','--image'],'\n'.repeat(5))
+  assert.equal(result.status,0,result.stderr)
+  const request = () => JSON.parse(fs.readFileSync(join(home,'request')))
+  assert.equal(request().model,'x/flux2-klein:4b')
+  assert.equal(request().width,512)
+  assert.equal(request().steps,4)
+  assert.equal(fs.readdirSync(join(home,'Pictures/AI-Generated')).length,1)
+  const custom=run(['run','flux2-klein:4b','--image'],'blue lake\n513x511\n768x512\n0\n6\n42\n~/Drafts\n')
+  assert.equal(custom.status,0,custom.stderr)
+  assert.deepEqual(request(),{model:'x/flux2-klein:4b',prompt:'blue lake',width:768,height:512,steps:6,options:{seed:42},stream:false})
+  assert.equal(fs.readdirSync(join(home,'Drafts')).length,1)
+})

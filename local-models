@@ -11,6 +11,7 @@ venv = Path(os.environ["LOCAL_MODELS_VENV"]) / "bin" if "LOCAL_MODELS_VENV" in o
     Path(mlx_chat).parent if mlx_chat else home / "works/.venv/bin"
 )
 models = {}
+images = {}
 for path in sorted(hub.glob("models--*/snapshots/*/*.gguf")):
     if not path.name.startswith("mmproj-") and path.is_file():
         label = path.stem
@@ -30,7 +31,18 @@ for config in hub.glob("models--mlx-community--*/snapshots/*/config.json"):
 for manifest in sorted((ollama/"manifests").glob("*/*/*/*")):
     if not manifest.is_file(): continue
     label = manifest.parent.name + ":" + manifest.name
-    for layer in json.loads(manifest.read_text())["layers"]:
+    metadata = json.loads(manifest.read_text())
+    digest = metadata.get("config", {}).get("digest", "")
+    if re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        blob = ollama / "blobs" / digest.replace(":", "-")
+        if blob.is_file() and "image" in (json.loads(blob.read_text()).get("capabilities") or []):
+            full_name = manifest.parent.parent.name + "/" + label
+            if label in models:
+                label = full_name
+            images[label] = full_name
+            models[label] = (None, full_name)
+            continue
+    for layer in metadata["layers"]:
         if layer["mediaType"] != "application/vnd.ollama.image.model": continue
         path = ollama/"blobs"/layer["digest"].replace(":", "-")
         if path.is_file():
@@ -70,6 +82,7 @@ mode = run.add_mutually_exclusive_group(required=True)
 mode.add_argument("--chat", action="store_true")
 mode.add_argument("--browser", action="store_true")
 mode.add_argument("--claude", action="store_true", help="Run Claude Code with a local GGUF. Pass Claude options after --")
+mode.add_argument("--image", action="store_true", help="Generate a PNG interactively with an Ollama image model")
 argv = sys.argv[1:]
 separator = argv.index("--") if "--" in argv else len(argv)
 args = parser.parse_args(argv[:separator])
@@ -81,6 +94,8 @@ if args.cmd == "ls":
     for name in sorted(models, key=ids.get):
         path,label = models[name]
         modes = "chat, browser" if path else "no chat"
+        if name in images:
+            modes = "image"
         if path and path.is_file():
             modes += ", claude"
         print(f"{ids[name]:<5} {name:20} {label:42} {modes}")
@@ -89,6 +104,14 @@ name = by_id.get(args.name, args.name)
 if name not in models:
     parser.error(f"Unknown model '{args.name}'. Run local-models ls to see available IDs.")
 path,label = models[name]
+if args.image:
+    if name not in images:
+        parser.error("--image requires an Ollama image model. See local-models ls.")
+    from local_models_image import run_image
+    run_image(images[name], ollama)
+    raise SystemExit
+if name in images:
+    parser.error("Use --image with this model.")
 if not path: parser.error("This model does not support chat")
 mlx = path.is_dir()
 if args.claude and mlx:
