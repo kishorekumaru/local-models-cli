@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+import argparse, json, os, shutil, subprocess, socket, sys, time, zlib
+from pathlib import Path
+
+home = Path.home()
+hub = Path(os.getenv("HF_HUB_CACHE", Path(os.getenv("HF_HOME", home / ".cache/huggingface")) / "hub"))
+ollama = Path(os.getenv("OLLAMA_MODELS", home / ".ollama/models"))
+mlx_chat = shutil.which("mlx_lm.chat")
+venv = Path(os.environ["LOCAL_MODELS_VENV"]) / "bin" if "LOCAL_MODELS_VENV" in os.environ else (
+    Path(mlx_chat).parent if mlx_chat else home / "works/.venv/bin"
+)
+models = {}
+for path in sorted(hub.glob("models--*/snapshots/*/*.gguf")):
+    if not path.name.startswith("mmproj-") and path.is_file():
+        name = "inkling" if path.name.startswith("Inkling-2-Mini-IQ4_NL.") else path.stem.lower()
+        models[name] = (path, path.stem)
+for config in hub.glob("models--mlx-community--*/snapshots/*/config.json"):
+    label = config.parents[2].name.split("--")[-1]
+    models["qwen" if label.startswith("Qwen3-Coder-30B-") else label.lower()] = (config.parent, label)
+for manifest in sorted((ollama/"manifests").glob("*/*/*/*")):
+    if not manifest.is_file(): continue
+    label = manifest.parent.name + ":" + manifest.name
+    for layer in json.loads(manifest.read_text())["layers"]:
+        if layer["mediaType"] != "application/vnd.ollama.image.model": continue
+        path = ollama/"blobs"/layer["digest"].replace(":", "-")
+        if path.is_file():
+            with path.open("rb") as f:
+                if f.read(4) == b"GGUF" and not label.startswith("flux"):
+                    models[label] = (path, label)
+                    break
+    else:
+        models[label] = (None, label)
+
+parser = argparse.ArgumentParser(prog="local-models")
+ids = {"inkling": 1, "qwen": 2, "gemma2:2b": 3, "flux2-klein:4b": 4}
+config_file = home / ".config/local-models/ids.json"
+if config_file.exists():
+    try:
+        overrides = json.loads(config_file.read_text())
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    if not isinstance(overrides, dict) or any(type(i) is not int or i < 1 for i in overrides.values()):
+        parser.error(f"Use a JSON object mapping model names to positive integers in {config_file}")
+    ids.update(overrides)
+if len(set(ids.values())) != len(ids):
+    parser.error(f"Duplicate model IDs in {config_file}")
+used = set(ids.values())
+for name in sorted(models.keys() - ids.keys()):
+    number = 1000 + zlib.crc32(name.encode()) % 9000
+    while number in used:
+        number += 1
+    ids[name] = number
+    used.add(number)
+by_id = {str(ids[name]): name for name in models}
+commands = parser.add_subparsers(required=True, dest="cmd")
+commands.add_parser("ls")
+run = commands.add_parser("run")
+run.add_argument("name", metavar="ID_OR_NAME", help="Model ID or name from local-models ls")
+mode = run.add_mutually_exclusive_group(required=True)
+mode.add_argument("--chat", action="store_true")
+mode.add_argument("--browser", action="store_true")
+args = parser.parse_args()
+if args.cmd == "ls":
+    print(f"{'ID':5} {'NAME':20} {'MODEL':42} MODES")
+    for name in sorted(models, key=ids.get):
+        path,label = models[name]
+        print(f"{ids[name]:<5} {name:20} {label:42} {'chat, browser' if path else 'no chat'}")
+    raise SystemExit
+name = by_id.get(args.name, args.name)
+if name not in models:
+    parser.error(f"Unknown model '{args.name}'. Run local-models ls to see available IDs.")
+path,label = models[name]
+if not path: parser.error("This model does not support chat")
+mlx = path.is_dir()
+required = str(venv / ("mlx_lm.chat" if args.chat else "python")) if mlx else (
+    "llama-cli" if args.chat else "llama-server"
+)
+if not shutil.which(required):
+    parser.error("Install mlx-lm and set LOCAL_MODELS_VENV to its environment" if mlx else "Install llama.cpp with brew install llama.cpp")
+if args.chat:
+    cmd = [venv/"mlx_lm.chat","--model",path] if mlx else ["llama-cli","-m",path,"-c","4096"]
+    os.execvp(cmd[0],cmd)
+
+host = "127.0.0.1"
+with socket.socket() as s:
+    s.bind((host,0))
+    port = s.getsockname()[1]
+url = f"http://{host}:{port}"
+def launch():
+    print(url, "  Ctrl+C to stop", flush=True)
+    subprocess.run(["open",url])
+
+if not mlx:
+    with subprocess.Popen(["llama-server","-m",path,"-c","8192","--host",host,"--port",str(port)]) as server:
+        try:
+            while server.poll() is None:
+                try:
+                    socket.create_connection((host,port),timeout=1).close()
+                    launch()
+                    break
+                except ConnectionRefusedError:
+                    time.sleep(.25)
+            raise SystemExit(server.wait())
+        except KeyboardInterrupt:
+            server.terminate()
+    raise SystemExit
+
+if Path(sys.executable).absolute() != (venv/"python").absolute():
+    os.execv(venv/"python",[venv/"python",str(Path(__file__).resolve()),*sys.argv[1:]])
+from http.server import HTTPServer, BaseHTTPRequestHandler
+from mlx_lm import load, generate
+model, tokenizer = load(str(path))
+page = """<!doctype html><meta charset=utf-8><title>Local chat</title>
+<style>body{font:17px/1.6 system-ui;max-width:760px;margin:5vh auto;padding:1em;background:#15212a;color:#edf6fa}
+p{white-space:pre-wrap;overflow-wrap:anywhere}form{display:flex;gap:10px}textarea,button{font:inherit;padding:.6em;border:0;border-radius:8px}textarea{flex:1}button{background:#85e4c3}</style>
+<h2>Local chat</h2><main></main><form><textarea required placeholder="Message"></textarea><button>Send</button></form>
+<script>
+const messages=[], form=document.querySelector('form'), input=form[0];
+function show(text){let p=document.createElement('p');p.textContent=text;document.querySelector('main').append(p);return p}
+form.onsubmit=async e=>{
+ e.preventDefault();form[1].disabled=true;
+ messages.push({role:'user',content:input.value});show('You · '+input.value);input.value='';
+ let p=show('Thinking…');
+ try{let r=await fetch('/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(messages)});
+ if(!r.ok)throw Error('Generation failed');p.textContent=await r.text();messages.push({role:'assistant',content:p.textContent})}
+ catch(err){messages.pop();p.textContent=err.message}
+ form[1].disabled=false;input.focus()
+}
+</script>"""
+class Chat(BaseHTTPRequestHandler):
+    def reply(self, text, mime):
+        self.send_response(200)
+        self.send_header("Content-Type",mime+"; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(text.encode())
+    def do_GET(self):
+        self.reply(page,"text/html")
+    def do_POST(self):
+        if self.headers.get("Origin") != url or self.headers.get("Content-Type") != "application/json":
+            return self.send_error(403)
+        try:
+            messages=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            prompt=tokenizer.apply_chat_template(messages,add_generation_prompt=True,tokenize=False)
+            self.reply(generate(model,tokenizer,prompt=prompt,max_tokens=2048),"text/plain")
+        except Exception as exc:
+            print(exc)
+            self.send_error(500)
+with HTTPServer((host,port),Chat) as server:
+    launch()
+    try: server.serve_forever()
+    except KeyboardInterrupt: pass

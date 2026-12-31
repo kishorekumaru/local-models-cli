@@ -1,0 +1,12 @@
+{
+  "name": "local-models-cli",
+  "version": "1.0.0",
+  "description": "List local GGUF, MLX and Ollama models and chat by name or ID on macOS.",
+  "bin": {"local-models": "./local-models"},
+  "files": ["local-models"],
+  "os": ["darwin"],
+  "repository": {"type": "git", "url": "git+https://github.com/kishorekumaru/local-models-cli.git"},
+  "scripts": {"test": "node --test test.cjs"},
+  "keywords": ["llama.cpp", "mlx", "gguf", "ollama", "cli"],
+  "license": "UNLICENSED"
+}
